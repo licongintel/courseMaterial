@@ -91,9 +91,8 @@ def _hyperbolic_inverse(angle):
 
 
 def _thickness_tangent(image):
-    padded = numpy.pad(image, 1, mode="constant", constant_values=BACKGROUND)
-    windows = numpy.lib.stride_tricks.sliding_window_view(padded, (3, 3))
-    return (windows.max(axis=(-1, -2)) - windows.min(axis=(-1, -2))) / 2.0
+    gv, gu = numpy.gradient(image)
+    return numpy.sqrt(gu ** 2 + gv ** 2)
 
 
 def compute_tangents(feature, normalize=True):
