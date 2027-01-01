@@ -6,9 +6,11 @@
 | --- | --- | --- |
 | Logistic Regression ensemble (`../fast_ensemble/WSD.md`) | 89.81% (1075/1197) | - |
 | Fine-tuned BERT-base (`../BERT_fine-tuning/BERT_fine-tuning.md`) | 93.23% (1116/1197) | 0.713 |
-| **Frozen target-token representation + linear head (this work)** | **95.49% (1143/1197)** | **0.852** |
+| Frozen target-token representation + 1-NN, squared Euclidean (`bert_rep_1nn.py`) | 95.07% (1138/1197) | 0.841 |
+| **Frozen target-token representation + linear head (`bert_rep_head.py`)** | 95.49% (1143/1197) | **0.852** |
+| Frozen target-token representation + 1-NN, cosine (`bert_rep_1nn.py`) | **95.57% (1144/1197)** | 0.841 |
 
-The final-layer hidden state of `bert-base-uncased` at the target word position, with **all BERT weights frozen**, plus a regularized linear classifier trained only on the 1171 training rows, outperforms both the ensemble baseline (+5.68 pts) and full fine-tuning (+2.26 pts) on the exact same seed-0 split.
+The final-layer hidden state of `bert-base-uncased` at the target word position, with **all BERT weights frozen**, plus a regularized linear classifier trained only on the 1171 training rows, outperforms both the ensemble baseline (+5.68 pts) and full fine-tuning (+2.26 pts) on the exact same seed-0 split. Parameter-free 1-NN on the same vectors reaches 95.07% with squared Euclidean distance and 95.57% with cosine similarity (one test item ahead of the linear head), while the linear head keeps the best macro-F1 (0.852 vs 0.841) thanks to better balance on rare sense 3.
 
 ## Environment and Toolchain
 
@@ -70,6 +72,58 @@ Confusion matrix (rows = true, cols = predicted, sense order `1..6`):
 
 Class weighting (`alpha=1.0`) recovers half of the very rare sense 2 instances (7 train / 4 test) without hurting overall accuracy; the remaining errors are mostly confusion between senses 1, 4, and 5.
 
+## Parameter-Free Baseline (`bert_rep_1nn.py`)
+
+- Use the exact same cached vectors and seed-0 **1171 train / 1197 test** split; no dev split and no parameter tuning.
+- For each test vector, take the label of the nearest training vector (`scipy.spatial.distance.cdist` + `argmin`, breaking ties by training row order) under two measures:
+  - **Squared Euclidean** (`metric="sqeuclidean"`): equivalent to Euclidean since sqrt is monotonic; mean-centering is omitted because it does not change Euclidean distances between points.
+  - **Cosine** (`metric="cosine"`): `cdist` returns cosine distance `1 - cos(u, v)`, so `argmin` selects the largest cosine similarity; vectors are used raw without centering or normalization.
+- Both results are saved in `bert_rep_1nn_results.json` under `metrics.sqeuclidean` and `metrics.cosine`.
+
+### Squared Euclidean: 1138/1197 = 95.0710%, macro-F1 0.8411
+
+| Sense | Precision | Recall | F1 | Support |
+| --- | --- | --- | --- | --- |
+| 1 | 0.8872 | 0.9010 | 0.8941 | 192 |
+| 2 | 0.5000 | 0.5000 | 0.5000 | 4 |
+| 3 | 0.9630 | 0.7647 | 0.8525 | 34 |
+| 4 | 0.8542 | 0.8723 | 0.8632 | 94 |
+| 5 | 0.9328 | 0.9593 | 0.9459 | 246 |
+| 6 | 0.9952 | 0.9872 | 0.9912 | 627 |
+
+Confusion matrix (rows = true, cols = predicted, sense order `1..6`):
+
+```
+1: 173   1   0   5  11   2
+2:   2   2   0   0   0   0
+3:   3   1  26   4   0   0
+4:   9   0   0  82   2   1
+5:   4   0   1   5 236   0
+6:   4   0   0   0   4 619
+```
+
+### Cosine similarity: 1144/1197 = 95.5723%, macro-F1 0.8409
+
+| Sense | Precision | Recall | F1 | Support |
+| --- | --- | --- | --- | --- |
+| 1 | 0.9162 | 0.9115 | 0.9138 | 192 |
+| 2 | 0.5000 | 0.5000 | 0.5000 | 4 |
+| 3 | 0.9615 | 0.7353 | 0.8333 | 34 |
+| 4 | 0.8351 | 0.8617 | 0.8482 | 94 |
+| 5 | 0.9375 | 0.9756 | 0.9562 | 246 |
+| 6 | 0.9968 | 0.9904 | 0.9936 | 627 |
+
+Confusion matrix (rows = true, cols = predicted, sense order `1..6`):
+
+```
+1: 175   1   0   6   9   1
+2:   2   2   0   0   0   0
+3:   2   1  25   6   0   0
+4:  10   0   0  81   3   0
+5:   0   0   1   4 240   1
+6:   2   0   0   0   4 621
+```
+
 ## Deliverables
 
 | File | Size | Purpose |
@@ -79,6 +133,8 @@ Class weighting (`alpha=1.0`) recovers half of the very rare sense 2 instances (
 | `bert_rep_features.py` | ~7 KB | Frozen BERT-base target-token extraction script (deterministic, offset-mapping based) |
 | `bert_rep_head.py` | ~9 KB | Regularized linear head tuning (dev split) and final test evaluation; `--no-tune` skips tuning |
 | `bert_rep_results.json` | ~5 KB | Dev sweep history, selected config, test accuracy/macro-F1, per-sense metrics, confusion matrix |
+| `bert_rep_1nn.py` | ~4 KB | Parameter-free 1-NN baseline on the same cached vectors and split |
+| `bert_rep_1nn_results.json` | ~1 KB | 1-NN test accuracy/macro-F1, per-sense metrics, confusion matrix |
 | `interest.acl94.txt` | 0.72 MB | Dataset copy |
 
 ## Reusing the Cached Representation
@@ -95,6 +151,13 @@ To skip the dev split and the 24-configuration grid search, use `--no-tune`: it 
 ```powershell
 Set-Location -LiteralPath "BERT_rep"
 C:\miniforge3\python.exe -B bert_rep_head.py --no-tune
+```
+
+To run the parameter-free 1-NN baseline on the same split with both squared-Euclidean and cosine measures (no BERT required):
+
+```powershell
+Set-Location -LiteralPath "BERT_rep"
+C:\miniforge3\python.exe -B bert_rep_1nn.py
 ```
 
 ```python
